@@ -22,7 +22,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
 from . import allowlist as _allow
-from .url_features import FEATURE_NAMES, explain, extract, is_defanged, refang
+from .url_features import FEATURE_NAMES, explain, extract, idn_spoof, is_defanged, refang
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "phishguard.joblib"
 
@@ -87,6 +87,17 @@ class HybridURLModel:
         trusted = _allow.match(url, allowlist or set())
         verdict = "phishing" if p >= self.threshold else ("suspicious" if p >= self.threshold * 0.6 else "legitimate")
         reasons = explain(feats)
+        spoof = idn_spoof(url)
+        if spoof and spoof["brand"] and not trusted:
+            # a domain that renders as a real brand but isn't it is phishing, whatever the model says
+            verdict = "phishing"
+            reasons = [f"Look-alike domain: '{spoof['unicode']}' is made to look like {spoof['skeleton']} "
+                       f"({' + '.join(s.title() for s in spoof['scripts'])} letters)"] + reasons
+        elif spoof and spoof["mixed_scripts"]:
+            reasons = [f"Domain mixes alphabets ({' + '.join(s.title() for s in spoof['scripts'])}): "
+                       f"'{spoof['unicode']}'"] + reasons
+            if verdict == "legitimate":
+                verdict = "suspicious"
         if trusted:
             # keep the raw model score for transparency, but trust the domain
             verdict = "legitimate"
@@ -97,6 +108,7 @@ class HybridURLModel:
             "probability": round(p, 4),
             "verdict": verdict,
             "allowlisted": trusted,
+            "idn": spoof,
             "branches": {"feature_model": round(float(a[0]), 4), "char_ngram_model": round(float(b[0]), 4)},
             "reasons": reasons,
             "features": feats,

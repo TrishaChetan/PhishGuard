@@ -9,6 +9,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
+import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
@@ -205,12 +206,83 @@ def extract(url: str) -> dict[str, float]:
         "brand_typosquat": brand_typosquat(host),
         "host_entropy": shannon_entropy(host),
         "url_entropy": shannon_entropy(raw),
-        "has_punycode": int("xn--" in host),
+        # punycode OR raw non-ASCII letters (аpple.com with a Cyrillic а) — same risk
+        "has_punycode": int("xn--" in host or any(ord(ch) > 127 for ch in host)),
         "longest_token": max((len(t) for t in tokens), default=0),
         "has_hex_encoding": int(bool(re.search(r"%[0-9a-fA-F]{2}", raw))),
         "num_path_segments": len([s for s in path.split("/") if s]),
         "has_file_extension_exec": int(bool(re.search(r"\.(exe|scr|js|vbs|bat|apk|msi|php)(\?|$)", path.lower()))),
     }
+
+
+# ---- internationalised-domain (IDN) homograph detection ----
+# Letters from other alphabets that look identical to Latin ones.
+CONFUSABLES = str.maketrans({
+    # Cyrillic
+    "а": "a", "в": "b", "с": "c", "ԁ": "d", "е": "e", "ё": "e", "һ": "h", "і": "i", "ї": "i", "ј": "j",
+    "к": "k", "ӏ": "l", "м": "m", "н": "h", "о": "o", "р": "p", "ԛ": "q", "ѕ": "s", "т": "t", "у": "y",
+    "ү": "y", "х": "x", "ԝ": "w", "ь": "b",
+    # Greek
+    "α": "a", "β": "b", "ε": "e", "η": "n", "ι": "i", "κ": "k", "ν": "v", "ο": "o", "ρ": "p", "τ": "t",
+    "υ": "u", "χ": "x", "ω": "w", "ϲ": "c",
+    # Latin look-alikes and fullwidth forms
+    "ı": "i", "ɡ": "g", "ɑ": "a", "ʀ": "r", "ⅼ": "l", "ｏ": "o", "ａ": "a", "ｅ": "e",
+})
+
+
+# Scripts that legitimately appear together in one label (Japanese writing mixes all three)
+_COMPATIBLE = [{"CJK", "HIRAGANA", "KATAKANA"}, {"HANGUL", "CJK"}]
+
+
+def _is_mixed(scripts: set[str]) -> bool:
+    if len(scripts) <= 1:
+        return False
+    return not any(scripts <= group for group in _COMPATIBLE)
+
+
+def _scripts(label: str) -> set[str]:
+    out = set()
+    for ch in label:
+        if ch.isalpha():
+            name = unicodedata.name(ch, "")
+            out.add(name.split(" ")[0] if name else "UNKNOWN")
+    return out
+
+
+def idn_spoof(url: str) -> dict | None:
+    """Detect a look-alike international domain. Returns None for plain ASCII domains.
+
+    {"unicode": "аpple.com", "skeleton": "apple.com", "brand": "apple" | None,
+     "mixed_scripts": True/False, "scripts": ["CYRILLIC", "LATIN"]}
+    """
+    host = _normalise(url).host
+    if not host or ("xn--" not in host and all(ord(c) < 128 for c in host)):
+        return None
+    labels = []
+    for label in host.split("."):
+        if label.startswith("xn--"):
+            try:
+                label = label.encode("ascii").decode("idna")
+            except (UnicodeError, ValueError):
+                pass
+        labels.append(label)
+    uni = ".".join(labels)
+    skeleton = uni.translate(CONFUSABLES)
+    scripts = set()
+    mixed = False
+    for label in labels:
+        s = _scripts(label)
+        scripts |= s
+        mixed = mixed or _is_mixed(s)
+    reg = registered_domain(skeleton)
+    name = reg.split(".")[0] if reg else ""
+    brand = name if name in BRANDS and skeleton != host else None
+    if not brand and skeleton != uni:
+        # look-alike letters spell a brand inside a longer name: gооgle-login.xyz -> google
+        tokens = set(re.split(r"[-_]", name)) | {name.replace("-", "")}
+        brand = next((b for b in BRANDS if b in tokens), None)
+    return {"unicode": uni, "skeleton": skeleton, "brand": brand,
+            "mixed_scripts": mixed, "scripts": sorted(scripts)}
 
 
 def explain(features: dict[str, float]) -> list[str]:
