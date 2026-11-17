@@ -270,7 +270,7 @@ def idn_spoof(url: str) -> dict | None:
     skeleton = uni.translate(CONFUSABLES)
     scripts = set()
     mixed = False
-    for label in labels:
+    for label in labels[:-1] or labels:  # ignore the TLD (".com") when describing the letters used
         s = _scripts(label)
         scripts |= s
         mixed = mixed or _is_mixed(s)
