@@ -28,6 +28,52 @@ CREDENTIAL = [
     "pin", "card number", "cvv", "bank details", "confirm your identity",
 ]
 REWARD = ["you have won", "lottery", "prize", "gift card", "refund", "claim your", "bonus"]
+# Business email compromise (CEO / invoice / payroll fraud): no links, no
+# attachments — just a believable request to move money. Each group is one tactic.
+BEC_PATTERNS = {
+    "changed payment details": re.compile(
+        r"(new|updated|changed?|different)\s+(bank|banking|account|payment|remittance)\s+(details|information|info|number)"
+        r"|(bank|account)\s+details\s+(have|has)\s+changed|change (of|in) (bank|account|payment) details"
+        r"|update (our|the|my) (bank|payment|direct deposit|payroll) (details|information)|\b(iban|ifsc|swift|routing number)\b", re.I),
+    "money transfer request": re.compile(
+        r"\b(wire|bank|urgent|immediate|same[- ]day)\s+(transfer|payment)\b|process (a|the|this) (payment|transfer)"
+        r"|(pay|settle|clear) (the|this|an?) (outstanding |overdue |pending )?(invoice|amount|balance)", re.I),
+    "gift card request": re.compile(
+        r"\b(buy|purchase|get|pick up)\b.{0,40}\b(gift ?cards?|google play cards?|itunes cards?|amazon cards?|steam cards?)"
+        r"|scratch (off )?the (back|code)|send (me )?(the )?(card )?codes", re.I),
+    "secrecy request": re.compile(
+        r"keep (this|it) (confidential|between us|private|to yourself)|don'?t (tell|mention|discuss|share)"
+        r"|strictly confidential|do not (discuss|share) (this|it) with", re.I),
+    "unreachable boss": re.compile(
+        r"\b(i'?m|i am) (in|stuck in|tied up in|heading into|about to board)\b.{0,20}\b(meeting|conference|flight)"
+        r"|can'?t (take|answer) (calls|the phone)|are you (available|at your desk|around)\b|reply (by|via) email only", re.I),
+}
+FREE_MAIL = {"gmail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "aol.com", "icloud.com",
+             "proton.me", "protonmail.com", "gmx.com", "yandex.com", "mail.com", "rediffmail.com", "zoho.com"}
+EXEC_TITLE = re.compile(r"\b(ceo|cfo|coo|cto|md|chairman|president|founder|director|principal|dean|"
+                        r"head of|vp|vice president|managing director|finance|accounts|payroll|hr)\b", re.I)
+
+
+def bec_signals(subject: str, body: str, from_name: str, from_dom: str, reply_differs: bool) -> tuple[list[str], float]:
+    """Flags and a 0-1 risk for payment-fraud emails that carry no links."""
+    text = f"{subject}\n{body}"
+    tactics = [name for name, rx in BEC_PATTERNS.items() if rx.search(text)]
+    flags, risk = [], 0.0
+    money = {"changed payment details", "money transfer request", "gift card request"} & set(tactics)
+    if tactics:
+        flags.append("Payment-fraud (BEC) tactics: " + ", ".join(tactics))
+        risk = 0.25 * len(money) + 0.15 * (len(tactics) - len(money))
+    free = registered_domain(from_dom) in FREE_MAIL if from_dom else False
+    if free and from_name and EXEC_TITLE.search(from_name):
+        flags.append(f"'{from_name}' writes from a personal {registered_domain(from_dom)} address"); risk += 0.25
+    if money and (reply_differs or free):
+        flags.append("Money request with replies going to a different or personal mailbox"); risk += 0.3
+    # A lone tactic ("are you available?") is common in real mail; only money + pressure is strong.
+    if not money:
+        risk = min(risk, 0.2)
+    return flags, round(min(1.0, risk), 3)
+
+
 GENERIC_GREETING = re.compile(r"^\s*(dear (customer|user|client|member|account holder|sir/madam)|hello user)", re.I | re.M)
 # Unicode bidi controls let "invoice\u202efdp.exe" display as "invoiceexe.pdf"
 BIDI_CHARS = re.compile("[\u202a-\u202e\u2066-\u2069\u200e\u200f\u061c]")
@@ -251,6 +297,9 @@ def analyze_email(raw: str | bytes, url_scorer=None) -> EmailReport:
         content_flags.append("Generic greeting (not addressed by name)"); c += 0.1
     if parser.forms:
         content_flags.append("Email contains an HTML form"); c += 0.25
+    reply_differs = bool(reply_addr) and registered_domain(_domain_of(reply_addr)) != registered_domain(from_dom)
+    bec_flags, bec = bec_signals(subject, plain_for_nlp, from_name, from_dom, reply_differs)
+    content_flags.extend(bec_flags)
 
     # URLs
     urls = {href for href, _ in parser.links if href.lower().startswith("http")}
@@ -289,6 +338,7 @@ def analyze_email(raw: str | bytes, url_scorer=None) -> EmailReport:
         "content": round(min(1.0, c), 3),
         "urls": round(u, 3),
         "attachments": a,
+        "bec": bec,
     }
     # Weighted fusion; max() term ensures one very strong signal is never diluted.
     weighted = 0.25 * components["headers"] + 0.3 * components["content"] + 0.3 * components["urls"] + 0.15 * a
