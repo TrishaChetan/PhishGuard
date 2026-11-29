@@ -52,7 +52,7 @@ def main(argv=None):
         for f in rep.header_flags + rep.content_flags:
             print("  -", f)
         for x in rep.url_results:
-            print(f"  link {x['probability']:.0%}  {show(x['url'])}")
+            print(f"  link {x['probability']:.0%}  {show(x['url'])}" + (f"  ({x['source']})" if x.get("source") else ""))
     else:
         urls = [l.strip() for l in Path(args.path).read_text().splitlines() if l.strip()]
         probs = model.predict_proba(urls)

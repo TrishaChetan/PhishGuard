@@ -16,6 +16,7 @@ from email import policy
 from email.utils import parseaddr
 from html.parser import HTMLParser
 
+from . import qr
 from .url_features import BRANDS, HOMOGLYPHS, levenshtein, registered_domain
 
 URGENCY = [
@@ -233,6 +234,59 @@ def _bodies(msg) -> tuple[str, str]:
     return "\n".join(text), "\n".join(html)
 
 
+def _qr_links(msg, html: str, text_lower: str, to_header: str) -> tuple[list[dict], list[str], float]:
+    """Decode QR codes in image parts and data: images. Returns (links, flags, content score)."""
+    images: list[tuple[str, bytes]] = []
+    for part in msg.walk():
+        if part.get_content_maintype() != "image":
+            continue
+        fn = part.get_filename()
+        cid = str(part.get("Content-ID", "")).strip("<> ")
+        where = fn or (f"inline image {cid}" if cid else "an inline image")
+        try:
+            data = part.get_payload(decode=True) or b""
+        except Exception:
+            data = b""
+        images.append((where, data))
+    images += [("an image embedded in the email body", b) for b in qr.data_images(html)]
+    if not images:
+        return [], [], 0.0
+
+    links, flags, score = [], [], 0.0
+    for where, data in images:
+        for payload in qr.decode(data):
+            url = qr.as_url(payload)
+            if url and url not in {x["url"] for x in links}:
+                links.append({"url": url, "where": where})
+    asks = qr.asks_to_scan(text_lower)
+    if links:
+        doms = sorted({registered_domain(re.sub(r"^https?://", "", x["url"], flags=re.I).split("/")[0].split(":")[0].lower())
+                       for x in links})
+        flags.append(f"QR code in {links[0]['where']} links to {', '.join(doms)}: a link hidden in an image, "
+                     "invisible to email link scanners and usually opened on a phone (quishing)")
+        score += 0.35 if asks else 0.25
+        _, to_addr = parseaddr(to_header)
+        if to_addr and any(_carries_address(x["url"], to_addr) for x in links):
+            flags.append("QR link carries your email address, so the fake sign-in page is pre-filled for you")
+            score += 0.2
+    elif asks:
+        flags.append("Asks you to scan a QR code" + ("" if qr.available() else
+                     " (install opencv-python-headless so PhishGuard can read the link)"))
+        score += 0.2
+    return links, flags, score
+
+
+def _carries_address(url: str, addr: str) -> bool:
+    import base64
+    from urllib.parse import unquote
+    u = unquote(url).lower()
+    a = addr.lower()
+    if a in u:
+        return True
+    enc = base64.b64encode(a.encode()).decode().rstrip("=")
+    return enc[:-1].lower() in u if len(enc) > 8 else False
+
+
 def analyze_email(raw: str | bytes, url_scorer=None) -> EmailReport:
     """url_scorer: callable(url)->(probability, reasons). Injected so the email
     analyser can be unit-tested without a trained model."""
@@ -312,10 +366,19 @@ def analyze_email(raw: str | bytes, url_scorer=None) -> EmailReport:
             real_dom = registered_domain(re.sub(r"^https?://", "", href).split("/")[0].split(":")[0].lower())
             if shown_dom != real_dom:
                 content_flags.append(f"Link text shows {shown_dom} but points to {real_dom}"); c += 0.3
-    for url in sorted(urls)[:25]:
+    # QR codes ("quishing"): links hidden in images, which link scanners never see
+    qr_links, qr_flags, qr_c = _qr_links(msg, html, full_lower, str(msg.get("To", "")))
+    content_flags.extend(qr_flags)
+    c += qr_c
+    qr_urls = [x["url"] for x in qr_links]
+    for url in qr_urls + sorted(urls - set(qr_urls))[:25]:
         if url_scorer:
             p, reasons = url_scorer(url)
-            url_results.append({"url": url, "probability": round(p, 3), "reasons": reasons})
+            entry = {"url": url, "probability": round(p, 3), "reasons": reasons}
+            where = next((x["where"] for x in qr_links if x["url"] == url), None)
+            if where:
+                entry["source"] = f"QR code in {where}"
+            url_results.append(entry)
             u = max(u, p)
 
     attachments = []

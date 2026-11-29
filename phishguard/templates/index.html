@@ -66,7 +66,7 @@ async function checkUrl(){const u=$('#u').value.trim();if(!u)return;const r=awai
   <h3>Red flags</h3>${list(r.reasons)}</div>`}
 function renderEmail(r){
   const k=Object.entries(r.components).map(([n,v])=>`<div class="kpi"><span class="muted">${n}</span><b style="color:${color(v)}">${(v*100).toFixed(0)}%</b></div>`).join('');
-  const urls=r.url_results.map(x=>`<tr><td><code>${esc(x.url)}</code></td><td style="color:${color(x.probability)}">${(x.probability*100).toFixed(0)}%</td></tr>`).join('');
+  const urls=r.url_results.map(x=>`<tr><td><code>${esc(x.url)}</code>${x.source?` <small>(${esc(x.source)})</small>`:''}</td><td style="color:${color(x.probability)}">${(x.probability*100).toFixed(0)}%</td></tr>`).join('');
   $('#out').innerHTML=`<div class="card"><div class="verdict" style="color:${color(r.score)}">${r.verdict}</div>
   <div class="bar"><i style="width:${r.score*100}%;background:${color(r.score)}"></i></div>
   <p><b>${esc(r.subject)}</b> <span class="muted">from ${esc(r.sender)}</span></p><div class="grid">${k}</div>

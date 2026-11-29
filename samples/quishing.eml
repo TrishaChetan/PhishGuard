@@ -1,0 +1,63 @@
+From: "Microsoft 365 Security" <no-reply@ms365-alerts.top>
+To: Priya Sharma <priya.sharma@acme-corp.example>
+Subject: Action required: your multi-factor authentication expires today
+Date: Sat, 28 Nov 2026 09:14:02 +0530
+Message-ID: <20261128091402.4f2a@ms365-alerts.top>
+Authentication-Results: mx.acme-corp.example; spf=softfail
+ smtp.mailfrom=ms365-alerts.top; dkim=none; dmarc=fail
+MIME-Version: 1.0
+Content-Type: multipart/alternative;
+ boundary="===============0453475152270592518=="
+
+--===============0453475152270592518==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+Your MFA registration expires today. Scan the QR code with your phone camera =
+to keep access.
+
+--===============0453475152270592518==
+MIME-Version: 1.0
+Content-Type: multipart/related;
+ boundary="===============4572259141929229271=="
+
+--===============4572259141929229271==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+
+<html><body style=3D"font-family:Segoe UI,sans-serif">
+<p>Dear user,</p>
+<p>Your Microsoft 365 multi-factor authentication (MFA) registration <b>expir=
+es today</b>.
+To avoid losing access to Outlook and Teams, re-register within 24 hours.</p>
+<p><b>Scan the QR code below with your phone camera</b> to continue:</p>
+<p><img src=3D"cid:mfa-qr" width=3D"180" height=3D"180" alt=3D""></p>
+<p>Microsoft 365 Security Team</p>
+</body></html>
+
+--===============4572259141929229271==
+Content-Type: image/png
+Content-Transfer-Encoding: base64
+Content-ID: <mfa-qr>
+MIME-Version: 1.0
+Content-Disposition: inline
+
+iVBORw0KGgoAAAANSUhEUgAAARoAAAEaAQAAAADmyKUXAAAC/0lEQVR4nO2aTWojSRCFv3QUaJkF
+cwAdJX0DH6npI/kADZlH0QEGQktBFG8WkdYsLTM9dJVwIkRKxOIF8ffiVRXx6Rkvn9vAt9G30W82
+GqWUsrLNz9hWYCzX162UUsp+gT9mJClgub6eLq8ADK4/qD+pkvqOgX9+pB4QtVNF7fImKWqn9vyW
++h6BP2S03G+xFMF29lLdLquub7/+EKb/w2gBGCcfdinbuZd1B5j+qxFSv6eiOSaZZI6kqJIOnZkv
+QCllgYDbud/WcVvH7dy3dXAtpbzuGPgjRk2SnJNjDrTl+gMwbyZJ2i/wh4zGVkpZ27YCnC6vUX8u
+UFa2UrL6dgr8gSMJmhxzpG5O0PIC875H4A93FZOCFrWbN2qPKnNMPTPz6N7JW3KSqNk8JXU5UdPB
+g3unSVSAjCNV5k1SerpH4F9gYs3SR5rUo3Zzoso+wrpH4A97By1oyqjRcqBHVV6O7l0yZzlRJSeZ
+8wzisbnKZGJZXzaTU1l35u0Z6q528zZrzYFmTkAwh+AegX+lqwRQBS3HHBC1H38ivOTuc3K4vsLY
+1ratmLpdfuROtGPgnx9J5i3A1M2Rtzt1mSTtwLFLJtbNmxxTj9pzKMifpO6AD2nlg7d8/HyCnpmR
+ypaSNCw+tgY7Nld5ycBt6xTHTurBWGChBS2eoqvYJNKK+WeHlkrLkWNHbnBTmK09qqg9l9bJ0I7t
+XWcS5i5vkRGsmvvdsetuqg1U5bKTqZiqkbwdXItOnpmbjkyZmZK37DZPwMRg3NaRj4HMhy5lYUTV
+kvxzz8A/O9k9UoWWzxY6CzBJy8Fjt61sZ23r2M59YeT4s0uBcTu+nplt3zzHN1GVpPreZPYI/Cs8
+M0d5brI5Dux5FD/laIsqSfIWtH8p6IG9W4BtIeC2wLXE0kZ9N38To0AUtE/gD3s3T30HTr7a5e3X
++X37y+3vt5P+AKbfrasQ84l57neTQqf2fuTMvNedUhC7c0vNnnl4ngnk2w7AvaWkBnjw3bx8vyf2
+bbRLo38Ah87eBovhbi0AAAAASUVORK5CYII=
+
+--===============4572259141929229271==--
+
+--===============0453475152270592518==--
