@@ -27,7 +27,9 @@ Two complementary branches:
 * **Random Forest on engineered features** — robust to new brands, explainable through feature importance.
 * **Logistic Regression on character 2–5-grams** — learns token patterns (e.g. `wp-content/…/login.php`) without hand-written rules.
 
-Their probabilities are fused as `p = w·p_RF + (1−w)·p_LR`. Both `w` and the decision threshold are grid-searched on a held-out validation split (70/15/15 split, stratified) to maximise F1, so the test set is never touched during tuning.
+Their probabilities are fused as `p = w·p_RF + (1−w)·p_LR`. Both `w` and the decision threshold are grid-searched on a held-out validation split (70/15/15, split so that no registered domain is in two parts) to maximise F1, so the test set is never touched during tuning.
+
+**Scheme and `www` are ignored.** Both branches see the URL without `https://` and a leading `www.`, so the `is_https` feature is constant during training and only feeds the red-flag text. Learning from them raised recall to 96% on paper, and prefixing phishing URLs with `https://www.` then cut it to 60%.
 
 ## 4. Email score fusion
 

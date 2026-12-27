@@ -10,6 +10,7 @@ more robust than either branch alone (see reports/metrics.json).
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -27,14 +28,26 @@ from .url_features import FEATURE_NAMES, explain, extract, idn_spoof, is_defange
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parent.parent / "models" / "phishguard.joblib"
 
 
-def featurize(urls) -> pd.DataFrame:
-    return pd.DataFrame([extract(u) for u in urls], columns=FEATURE_NAMES)
+def canonical(url: str) -> str:
+    """The part of a URL that costs an attacker something: no scheme, no leading "www.".
+
+    In public datasets legitimate pages are mostly "https://www..." and older
+    phishing mostly "http://...", so a model given those learns them as the main
+    signal. Certificates and a www record are free, which makes that signal
+    trivial to fake (see "https://www. trick" in reports/real_metrics.md).
+    """
+    return re.sub(r"^www\d*\.", "", re.sub(r"^[a-z][a-z0-9+.-]*://", "", refang(url), flags=re.I), flags=re.I)
+
+
+def featurize(urls, prepare=canonical) -> pd.DataFrame:
+    return pd.DataFrame([extract(prepare(u)) for u in urls], columns=FEATURE_NAMES)
 
 
 @dataclass
 class HybridURLModel:
     w_features: float = 0.5
     threshold: float = 0.5
+    ignore_free_signals: bool = True   # False = also learn from scheme and www (only for comparison)
     rf: RandomForestClassifier = field(default_factory=lambda: RandomForestClassifier(
         n_estimators=300, min_samples_leaf=2, class_weight="balanced", n_jobs=-1, random_state=7))
     text: Pipeline = field(default_factory=lambda: Pipeline([
@@ -42,15 +55,19 @@ class HybridURLModel:
         ("lr", LogisticRegression(max_iter=2000, C=4.0, class_weight="balanced")),
     ]))
 
+    @property
+    def _prepare(self):
+        return canonical if self.ignore_free_signals else refang
+
     def fit(self, urls, y):
-        self.rf.fit(featurize(urls), y)
-        self.text.fit(list(urls), y)
+        self.rf.fit(featurize(urls, self._prepare), y)
+        self.text.fit([self._prepare(u) for u in urls], y)
         return self
 
     def branch_proba(self, urls) -> tuple[np.ndarray, np.ndarray]:
-        # accept defanged indicators (hxxp://evil[.]com) by refanging first
-        urls = [refang(u) for u in urls]
-        return self.rf.predict_proba(featurize(urls))[:, 1], self.text.predict_proba(urls)[:, 1]
+        # both preparations also refang indicators such as hxxp://evil[.]com
+        return (self.rf.predict_proba(featurize(urls, self._prepare))[:, 1],
+                self.text.predict_proba([self._prepare(u) for u in urls])[:, 1])
 
     def predict_proba(self, urls) -> np.ndarray:
         a, b = self.branch_proba(urls)
@@ -101,7 +118,8 @@ class HybridURLModel:
         if trusted:
             # keep the raw model score for transparency, but trust the domain
             verdict = "legitimate"
-            reasons = [f"Domain {trusted} is on your allow-list"] + reasons
+            reasons = [f"Domain {trusted} is on your allow-list" if trusted in (allowlist or ())
+                       else f"{trusted} is the brand's official domain"] + reasons
         return {
             "url": url,
             "input_was_defanged": was_defanged,

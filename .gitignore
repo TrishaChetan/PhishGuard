@@ -4,7 +4,8 @@ __pycache__/
 .venv/
 venv/
 models/*.joblib
-data/*.csv
+data/*
+!data/.gitkeep
 .env
 
 allowlist.txt
