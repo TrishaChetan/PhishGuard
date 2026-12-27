@@ -47,7 +47,7 @@ flowchart LR
 ```
 
 See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the design rationale and
-[docs/REPORT.md](docs/REPORT.md) for the project-report template (abstract, methodology, results).
+[docs/REPORT.md](docs/REPORT.md) for the project-report outline.
 
 ## Quick start
 
@@ -56,7 +56,8 @@ git clone https://github.com/TrishaChetan/PhishGuard.git && cd PhishGuard
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt
 
-python -m phishguard.train                 # trains on built-in synthetic data (offline)
+python -m phishguard.realdata              # downloads real URLs (as text; nothing is visited)
+python -m phishguard.train --real          # ~3 min; leave the flag off to train offline on synthetic data
 uvicorn phishguard.api:app --reload        # open http://127.0.0.1:8000
 ```
 
@@ -84,36 +85,61 @@ python -m phishguard.cli batch urls.txt --csv results.csv
 | POST | `/api/email/upload` | multipart `.eml` file |
 | GET | `/api/model` | feature importances, threshold |
 
-## Training on a real dataset (for your report)
+## Results on real URLs
 
-The synthetic generator is there so everything runs offline and tests are deterministic. **Report numbers should come from a real public dataset:**
+114,815 real URLs on 65,908 domains (30% phishing) from two published research datasets, plus a December 2026 phishing feed used only for testing. Sources and checksums are in [`phishguard/realdata.py`](phishguard/realdata.py).
+
+**Unseen domains.** Five-fold cross-validation; no registered domain appears in both training and test data.
+
+| Model | Precision | Recall | F1 | ROC-AUC | False positive rate |
+|---|---|---|---|---|---|
+| Random Forest (features) | 0.814 | 0.821 | 0.817 | 0.943 | 8.2% |
+| Logistic Regression (char n-grams) | 0.912 | 0.912 | 0.912 | 0.985 | 3.8% |
+| **Hybrid (PhishGuard)** | **0.938** | **0.906** | **0.922 ± 0.004** | **0.985** | **2.6%** |
+
+**Newer phishing.** The training URLs date from 2021 or earlier. Of 45,707 phishing links listed as active in December 2026, on domains not in the training data, the model catches **85.1%**. The feed has no legitimate URLs, so it can't show the false-alarm rate on 2026 traffic.
+
+**The `https://www.` trick.** In both datasets legitimate pages are mostly `https://www.…` and phishing pages mostly aren't. A model that sees this looks better on paper, but an attacker can add both for free:
+
+| Model | Recall | Recall after adding `https://www.` | False positive rate |
+|---|---|---|---|
+| Uses scheme and `www` | 96.2% | 60.2% | 2.9% |
+| Ignores them (PhishGuard) | 90.5% | **90.5%** | 2.1% |
+
+**Unseen source.** Training on one group's dataset and testing on the other's is much harder:
+
+| Train → test | F1 | ROC-AUC | False positive rate |
+|---|---|---|---|
+| pdd → esd | 0.536 | 0.878 | 25.5% |
+| esd → pdd | 0.818 | 0.913 | 10.6% |
+| Synthetic data only → both | 0.567 | 0.768 | 12.2% |
+
+So expect more false alarms on a new network than the first table suggests, and use the allow-list. Real sign-in pages of the protected brands look like phishing to a URL model, so a short list of official domains (`phishguard/allowlist.py`) is recognised by domain instead. These tables measure the model alone, without that list.
+
+Reproduce it:
+
+```bash
+python -m phishguard.realdata      # download, pinned to exact commits
+python -m phishguard.benchmark     # ~15 min on 2 cores, writes reports/real_metrics.md
+```
+
+`python -m phishguard.train --real` also writes `reports/metrics.md` and the figures below, from a single 70/15/15 split by domain with a tuned threshold (F1 0.914).
+
+![ROC](reports/roc_curve.png) ![Confusion matrix](reports/confusion_matrix.png)
+
+Other datasets work too:
 
 | Dataset | Command |
 |---|---|
 | [PhiUSIIL Phishing URL Dataset](https://archive.ics.uci.edu/dataset/967/phiusiil+phishing+url+dataset) (UCI, ~235k URLs, label 1 = legitimate) | `python -m phishguard.train --data PhiUSIIL_Phishing_URL_Dataset.csv --invert-labels` |
 | [Kaggle Malicious URLs](https://www.kaggle.com/datasets/sid321axn/malicious-urls-dataset) (`malicious_phish.csv`, url + type) | `python -m phishguard.train --data malicious_phish.csv` |
 
-Training writes `reports/metrics.md` (comparison table of 5 models), `confusion_matrix.png`, `roc_curve.png` and `feature_importance.png`.
-
-### Results on synthetic data
-
-| Model | Accuracy | Precision | Recall | F1 | ROC-AUC |
-|---|---|---|---|---|---|
-| Logistic Regression (features) | 0.989 | 0.987 | 0.991 | 0.989 | 0.989 |
-| Gradient Boosting (features) | 0.989 | 0.987 | 0.991 | 0.989 | 0.988 |
-| Random Forest (features) | 0.989 | 0.987 | 0.991 | 0.989 | 0.990 |
-| Logistic Regression (char n-grams) | 0.989 | 0.987 | 0.991 | 0.989 | 0.989 |
-| **Hybrid fusion (PhishGuard)** | **0.989** | **0.987** | **0.991** | **0.989** | **0.990** |
-
-All models reach the ~1.5% label-noise ceiling deliberately injected into the synthetic set, so these numbers only prove the pipeline works.
-Differences between models show up on real data — re-run training on PhiUSIIL and paste the new `reports/metrics.md` here.
-
-![ROC](reports/roc_curve.png) ![Confusion matrix](reports/confusion_matrix.png)
+The synthetic generator remains for offline use and deterministic tests. Its scores (0.989 F1) only show that the pipeline runs.
 
 ## Tests
 
 ```bash
-pytest -q        # 13 tests: features, typosquatting, email forensics, API end-to-end
+pytest -q        # features, real-data handling, evasion, typosquatting, email forensics, API end-to-end
 ```
 
 ## Project structure
@@ -125,6 +151,8 @@ phishguard/
   model.py           hybrid RF + char-n-gram model, fusion tuning
   dataset.py         real-dataset loader + realistic synthetic generator
   train.py           training, model comparison, plots
+  realdata.py        real datasets: download, cleaning, split by domain
+  benchmark.py       evaluation on real URLs
   api.py             FastAPI service      templates/index.html  web UI
   cli.py             command-line tool
 samples/             phishing + legitimate .eml examples
@@ -134,6 +162,8 @@ docs/                architecture + report template
 
 ## Limitations & future work
 
+- About 1 in 40 legitimate URLs is flagged on familiar kinds of data, and far more on a new source (see [Results](#results-on-real-urls)).
+- The email checks have only been tried on sample messages, not on a real mail corpus.
 - Lexical-only URL model: no WHOIS age, DNS or page-content (HTML/screenshot) features — adding domain age and a visual-similarity model would catch compromised legitimate sites better.
 - Content analysis is keyword-based; a fine-tuned transformer (e.g. DistilBERT on the Nazario / Enron corpora) would improve email text classification.
 - A browser extension front-end could call `/api/url` in real time.

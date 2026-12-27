@@ -19,8 +19,20 @@ from __future__ import annotations
 import os
 import re
 from pathlib import Path
+from urllib.parse import unquote
 
 from .url_features import _is_ip, _normalise, registered_domain
+
+# Official domains of the brands PhishGuard protects. Real sign-in pages look like
+# phishing to a URL model (brand + "signin" + "account"), so they are recognised by
+# domain instead. Only sites where strangers can't publish pages belong here:
+# google.com, github.com, dropbox.com or facebook.com links still go through the model.
+OFFICIAL_DOMAINS = frozenset({
+    "paypal.com", "apple.com", "netflix.com", "chase.com", "wellsfargo.com", "bankofamerica.com",
+    "hdfcbank.com", "icicibank.com", "onlinesbi.sbi", "sbi.co.in", "paytm.com", "phonepe.com", "flipkart.com",
+    "amazon.com", "amazon.in",
+})
+OFFICIAL_HOSTS = frozenset({"accounts.google.com", "myaccount.google.com"})
 
 DEFAULT_FILE = Path(__file__).resolve().parent.parent / "allowlist.txt"
 
@@ -52,12 +64,21 @@ def load_allowlist(path: str | Path | None = None) -> set[str]:
     return domains
 
 
-def match(url: str, allowlist: set[str]) -> str | None:
-    """Return the allow-listed registered domain the URL belongs to, or None."""
-    if not allowlist:
+def official(url: str) -> str | None:
+    """Official brand domain the URL belongs to, or None."""
+    u = _normalise(url)
+    if "://" in unquote(unquote(u.path + "?" + u.query)):    # carries another URL: may be an open redirect
         return None
+    if u.host in OFFICIAL_HOSTS or (u.host in ("google.com", "www.google.com") and u.path in ("", "/", "/search")):
+        return u.host
+    dom = registered_domain(u.host)
+    return dom if dom in OFFICIAL_DOMAINS else None
+
+
+def match(url: str, allowlist: set[str]) -> str | None:
+    """Return the trusted domain the URL belongs to (yours, or a brand's official one), or None."""
     host = _normalise(url).host
     if not host or _is_ip(host):
         return None
     dom = registered_domain(host)
-    return dom if dom in allowlist else None
+    return dom if dom in (allowlist or ()) else official(url)

@@ -1,6 +1,7 @@
 """Train + evaluate PhishGuard.
 
-    python -m phishguard.train                      # synthetic data (offline)
+    python -m phishguard.train                      # synthetic data (offline, for trying things out)
+    python -m phishguard.train --real               # recommended: real URLs from phishguard.realdata
     python -m phishguard.train --data PhiUSIIL.csv --invert-labels
 
 Outputs:
@@ -22,7 +23,7 @@ from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score, precisi
                              recall_score, roc_auc_score, roc_curve)
 from sklearn.model_selection import train_test_split
 
-from . import dataset
+from . import dataset, realdata
 from .model import DEFAULT_MODEL_PATH, HybridURLModel, featurize
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -71,13 +72,16 @@ def _plots(y, proba, pred, model: HybridURLModel):
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", help="CSV with url + label/type columns (default: synthetic)")
+    ap.add_argument("--real", action="store_true", help="train on the real URLs fetched by phishguard.realdata")
     ap.add_argument("--invert-labels", action="store_true", help="for datasets where 1 = legitimate (PhiUSIIL)")
     ap.add_argument("--n", type=int, default=8000, help="synthetic sample size")
     ap.add_argument("--max-rows", type=int, default=200000)
     ap.add_argument("--out", default=str(DEFAULT_MODEL_PATH))
     args = ap.parse_args(argv)
 
-    df = dataset.load_csv(args.data) if args.data else dataset.generate(args.n)
+    if args.real and args.data:
+        ap.error("use --real or --data, not both")
+    df = realdata.fetch()[["url", "label"]] if args.real else dataset.load_csv(args.data) if args.data else dataset.generate(args.n)
     if args.invert_labels:
         df["label"] = 1 - df["label"]
     if len(df) > args.max_rows:
@@ -85,8 +89,12 @@ def main(argv=None):
     # to_numpy(dtype=object) keeps this working on pandas 3, where .values
     # returns an Arrow-backed string array that sklearn cannot index
     X, y = df["url"].to_numpy(dtype=object), df["label"].to_numpy(dtype=int)
-    X_tr, X_tmp, y_tr, y_tmp = train_test_split(X, y, test_size=0.3, stratify=y, random_state=1)
-    X_val, X_te, y_val, y_te = train_test_split(X_tmp, y_tmp, test_size=0.5, stratify=y_tmp, random_state=1)
+    if args.real or args.data:
+        tr, va, te = realdata.grouped_split(X, y)      # no domain in two parts
+    else:                                              # the generator only knows ~30 legitimate domains
+        tr, tmp = train_test_split(np.arange(len(y)), test_size=0.3, stratify=y, random_state=1)
+        va, te = train_test_split(tmp, test_size=0.5, stratify=y[tmp], random_state=1)
+    X_tr, y_tr, X_val, y_val, X_te, y_te = X[tr], y[tr], X[va], y[va], X[te], y[te]
     print(f"[data] {len(df)} URLs  train={len(X_tr)} val={len(X_val)} test={len(X_te)}  phishing={y.mean():.1%}")
 
     results = {}
@@ -114,7 +122,7 @@ def main(argv=None):
 
     REPORTS.mkdir(exist_ok=True)
     summary = {
-        "dataset": args.data or f"synthetic (n={args.n})",
+        "dataset": "real URLs (pdd + esd), split by domain" if args.real else args.data or f"synthetic (n={args.n})",
         "n_urls": int(len(df)),
         "fusion_weight_features": round(float(model.w_features), 2),
         "threshold": round(float(model.threshold), 2),
